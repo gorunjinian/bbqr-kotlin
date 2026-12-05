@@ -6,7 +6,17 @@ sealed class ContinuousJoinResult {
     data class Complete(val joined: Joined) : ContinuousJoinResult()
 }
 
-class ContinuousJoiner {
+/**
+ * Joins BBQr parts as they are scanned, in any order.
+ *
+ * @param maxDecompressedSize the most bytes Zlib data may inflate to; past it, completing the join
+ *   throws [DecodeError.DecompressedTooLarge].
+ */
+class ContinuousJoiner(private val maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE) {
+    init {
+        require(maxDecompressedSize > 0) { "maxDecompressedSize must be positive, got $maxDecompressedSize" }
+    }
+
     private sealed class State {
         data object Initial : State()
         data class InProgress(
@@ -74,7 +84,7 @@ class ContinuousJoiner {
 
         if (partsLeft == 0) {
             val data = try {
-                Decode.decodeOrderedParts(parts.toList(), header.encoding)
+                Decode.decodeOrderedParts(parts.toList(), header.encoding, maxDecompressedSize)
             } catch (e: DecodeError) {
                 throw e
             }
@@ -116,7 +126,7 @@ class ContinuousJoiner {
 
         if (s.partsLeft == 0) {
             val data = try {
-                Decode.decodeOrderedParts(s.data.toList(), partHeader.encoding)
+                Decode.decodeOrderedParts(s.data.toList(), partHeader.encoding, maxDecompressedSize)
             } catch (e: DecodeError) {
                 throw e
             }

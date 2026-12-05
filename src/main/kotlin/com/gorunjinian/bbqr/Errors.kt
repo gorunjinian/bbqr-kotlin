@@ -30,6 +30,7 @@ sealed class DecodeError(message: String) : Exception(message) {
     class UnableToDecodeHex(val partIndex: Int, val error: String) : DecodeError("Unable to decode hex part: $partIndex, error: $error")
     class UnableToDecodeBase32(val partIndex: Int, val error: String) : DecodeError("Unable to decode base32 part: $partIndex, error: $error")
     class UnableToInflateZlib(val error: String) : DecodeError("Unable to decompress zlib data: $error")
+    class DecompressedTooLarge(val limit: Int) : DecodeError("Decompressed data is larger than $limit bytes")
 }
 
 sealed class HeaderParseError(message: String) : Exception(message) {

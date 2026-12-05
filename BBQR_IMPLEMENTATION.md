@@ -137,11 +137,12 @@ import com.gorunjinian.bbqr.Joined
 
 ```kotlin
 Joined.fromParts(
-    parts: List<String>     // All QR code content strings
+    parts: List<String>,                                       // All QR code content strings
+    maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE   // Most bytes Zlib data may inflate to (16 MiB)
 ): Joined
 ```
 
-**Throws:** `JoinError` on failure
+**Throws:** `JoinError` on failure. Zlib data that inflates past `maxDecompressedSize` throws `JoinError.Decode` wrapping `DecodeError.DecompressedTooLarge`.
 
 #### Properties
 
@@ -172,8 +173,11 @@ import com.gorunjinian.bbqr.ContinuousJoiner
 #### Constructor
 
 ```kotlin
-ContinuousJoiner()  // No parameters needed
+ContinuousJoiner()                                  // Zlib data may inflate to DEFAULT_MAX_DECOMPRESSED_SIZE (16 MiB)
+ContinuousJoiner(maxDecompressedSize = 4_194_304)   // or to a limit of your own
 ```
+
+Zlib data can inflate to about a thousand times its size, and parts come from whoever shows the QR codes, so inflating stops at the limit.
 
 #### Methods
 
@@ -181,7 +185,7 @@ ContinuousJoiner()  // No parameters needed
 |------------|----------------------------------------|-------------------------|-----------------------------|
 | `addPart()` | `(part: String): ContinuousJoinResult` | `ContinuousJoinResult`  | Add a scanned QR code part  |
 
-**Throws:** `HeaderParseError` or `JoinError` on invalid part data
+**Throws:** `HeaderParseError` or `JoinError` on invalid part data, and `DecodeError` when the last part completes data that can't be decoded (`DecodeError.DecompressedTooLarge` when Zlib data inflates past the limit)
 
 #### Behavior
 
@@ -448,6 +452,7 @@ sealed class DecodeError(message: String) : Exception(message) {
     class UnableToDecodeHex(val partIndex: Int, val error: String) : DecodeError(...)
     class UnableToDecodeBase32(val partIndex: Int, val error: String) : DecodeError(...)
     class UnableToInflateZlib(val error: String) : DecodeError(...)
+    class DecompressedTooLarge(val limit: Int) : DecodeError(...)
 }
 ```
 

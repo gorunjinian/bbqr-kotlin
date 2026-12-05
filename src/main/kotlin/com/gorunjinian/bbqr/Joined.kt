@@ -19,8 +19,16 @@ data class Joined(
     }
 
     companion object {
-        fun fromParts(parts: List<String>): Joined {
-            val (header, decoded) = joinQrs(parts)
+        /**
+         * Joins a complete set of parts.
+         *
+         * @param maxDecompressedSize the most bytes Zlib data may inflate to; past it, this throws
+         *   [JoinError.Decode] wrapping [DecodeError.DecompressedTooLarge].
+         */
+        @JvmOverloads
+        fun fromParts(parts: List<String>, maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE): Joined {
+            require(maxDecompressedSize > 0) { "maxDecompressedSize must be positive, got $maxDecompressedSize" }
+            val (header, decoded) = joinQrs(parts, maxDecompressedSize)
             return Joined(
                 encoding = header.encoding,
                 fileType = header.fileType,
@@ -30,7 +38,7 @@ data class Joined(
     }
 }
 
-private fun joinQrs(inputParts: List<String>): Pair<Header, ByteArray> {
+private fun joinQrs(inputParts: List<String>, maxDecompressedSize: Int): Pair<Header, ByteArray> {
     val header = getAndVerifyHeaders(inputParts)
 
     val orderedParts = Array(header.numParts) { "" }
@@ -60,7 +68,7 @@ private fun joinQrs(inputParts: List<String>): Pair<Header, ByteArray> {
     }
 
     val data = try {
-        Decode.decodeOrderedParts(orderedParts.toList(), header.encoding)
+        Decode.decodeOrderedParts(orderedParts.toList(), header.encoding, maxDecompressedSize)
     } catch (e: DecodeError) {
         throw JoinError.Decode(e)
     }

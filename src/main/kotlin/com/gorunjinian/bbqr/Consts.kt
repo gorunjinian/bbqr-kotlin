@@ -4,6 +4,13 @@ internal const val HEADER_LENGTH = 8
 
 const val MAX_PARTS = 1295
 
+/**
+ * How large Zlib data may inflate when joined, unless the caller sets its own limit. Without
+ * compression a BBQr carries at most about 3.5 MB (1295 version-40 parts), and deflate can inflate
+ * data about a thousand times, so crafted parts could otherwise inflate to gigabytes.
+ */
+const val DEFAULT_MAX_DECOMPRESSED_SIZE = 16 * 1024 * 1024
+
 // Taken from pyqrcode tables.
 // Indexed by: [version 0-39][error correction level 0-3][encoding 0-4]
 // Encoding indices: 0=TotalBits, 1=Numeric, 2=Alphanumeric, 3=Byte, 4=Kanji
