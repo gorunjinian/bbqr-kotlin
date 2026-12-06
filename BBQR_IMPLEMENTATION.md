@@ -6,7 +6,7 @@ BBQr (Better Bitcoin QR) is a protocol for encoding binary data into one or more
 
 **Dependency:**
 ```kotlin
-implementation("com.gorunjinian:bbqr:1.0.3")
+implementation("com.gorunjinian:bbqr:1.1.0")
 ```
 
 **Package:** `com.gorunjinian.bbqr`
