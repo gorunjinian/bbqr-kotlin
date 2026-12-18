@@ -49,9 +49,9 @@ class DecompressionLimitTest {
 
     /**
      * A 6-byte zlib header with FDICT set (78 BB, then a dictionary id). Read as raw deflate it is a
-     * stored block whose lengths disagree, so both JZlib attempts and java.util.zip's raw attempt
-     * fail, and java.util.zip's zlib attempt then asks for a dictionary forever: its inflate()
-     * returned 0 without needing input, which the loop didn't handle. One QR code froze the scanner.
+     * stored block whose lengths disagree, so the raw reading fails, and the zlib reading then asked
+     * for a dictionary forever: inflate() returned 0 without needing input, which the loop didn't
+     * handle. One QR code froze the scanner.
      */
     @Test
     fun streamAskingForAPresetDictionaryIsRefusedInsteadOfLoopingForever() {

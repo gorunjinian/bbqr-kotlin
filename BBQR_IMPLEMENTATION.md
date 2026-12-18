@@ -268,7 +268,7 @@ enum class Encoding(val code: Char) {
 
 **Note:** When `Zlib` is selected but compression doesn't reduce size, the library automatically falls back to `Base32` encoding.
 
-**Decoding compatibility:** Zlib decoding uses a fallback chain (JZlib raw deflate, JZlib zlib-wrapped, `java.util.zip` raw deflate, `java.util.zip` zlib-wrapped) to handle deflate streams from any standard BBQr encoder, including those that use different compression parameters or zlib wrappers.
+**Decoding compatibility:** Zlib data is inflated with `java.util.zip` alone (JZlib only compresses, since `java.util.zip` can't keep to the 10-bit window). It reads raw deflate first, then zlib-wrapped, so streams from any standard BBQr encoder decode, including those that use a larger window or a zlib wrapper. A stream that stops before its final block is taken as far as it goes. Data that isn't valid deflate is refused with `DecodeError.UnableToInflateZlib`, including some that the JZlib inflater of releases up to 1.1.0 accepted (a back-reference to before the start of the data, for one).
 
 #### Alignment Requirements
 

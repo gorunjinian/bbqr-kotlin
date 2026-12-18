@@ -1,8 +1,7 @@
 package com.gorunjinian.bbqr
 
-import com.jcraft.jzlib.Inflater
-import com.jcraft.jzlib.JZlib
 import java.io.ByteArrayOutputStream
+import java.util.zip.Inflater
 
 internal object Decode {
 
@@ -58,34 +57,37 @@ internal object Decode {
         }
     }
 
+    /**
+     * Inflates [data], which BBQr sends as raw deflate, though some encoders wrap it in a zlib
+     * header. Both readings are tried, raw first, and a reading that reaches the end of its stream
+     * wins. Otherwise the bytes of a stream that stops short are taken, raw first. Data that
+     * inflates past [maxSize] is refused at once: the other reading would only inflate it again.
+     */
     private fun zlibDecompress(data: ByteArray, maxSize: Int): ByteArray {
-        // Try JZlib first (raw deflate, then zlib-wrapped), fall back to java.util.zip
-        // if JZlib can't handle the stream (some deflate streams trigger JZlib edge cases).
-        // Data that inflates past the limit is refused at once: another inflater would only
-        // inflate it again.
-        try {
-            return inflateBytes(data, nowrap = true, maxSize)
-        } catch (e: DecodeError.DecompressedTooLarge) {
-            throw e
-        } catch (_: Exception) {}
-        try {
-            return inflateBytes(data, nowrap = false, maxSize)
-        } catch (e: DecodeError.DecompressedTooLarge) {
-            throw e
-        } catch (_: Exception) {}
-        // Fallback: java.util.zip.Inflater handles all standard deflate streams
-        try {
-            return javaInflateBytes(data, nowrap = true, maxSize)
-        } catch (e: DecodeError.DecompressedTooLarge) {
-            throw e
-        } catch (_: Exception) {}
-        try {
-            return javaInflateBytes(data, nowrap = false, maxSize)
-        } catch (e: DecodeError) {
-            throw e
-        } catch (e: Exception) {
-            throw DecodeError.UnableToInflateZlib(e.message ?: "Unknown decompression error")
-        }
+        val raw = read(data, nowrap = true, maxSize)
+        raw.getOrNull()?.takeIf { it.ended }?.let { return it.bytes }
+
+        val wrapped = read(data, nowrap = false, maxSize)
+        wrapped.getOrNull()?.takeIf { it.ended }?.let { return it.bytes }
+
+        listOf(raw, wrapped).firstNotNullOfOrNull { reading ->
+            reading.getOrNull()?.bytes?.takeIf { it.isNotEmpty() }
+        }?.let { return it }
+
+        val error = wrapped.exceptionOrNull() ?: throw DecodeError.UnableToInflateZlib("No data produced")
+        throw error as? DecodeError ?: DecodeError.UnableToInflateZlib(error.message ?: "Unknown decompression error")
+    }
+
+    /** The bytes one reading of the data gave, and whether its deflate stream ended. */
+    private class Inflated(val bytes: ByteArray, val ended: Boolean)
+
+    /** One reading of [data]; a failure is returned rather than thrown, except for data past [maxSize]. */
+    private fun read(data: ByteArray, nowrap: Boolean, maxSize: Int): Result<Inflated> = try {
+        Result.success(inflate(data, nowrap, maxSize))
+    } catch (e: DecodeError.DecompressedTooLarge) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     /** Appends [count] bytes of [buffer] to [result], unless that takes it past [maxSize]. */
@@ -94,8 +96,8 @@ internal object Decode {
         result.write(buffer, 0, count)
     }
 
-    private fun javaInflateBytes(data: ByteArray, nowrap: Boolean, maxSize: Int): ByteArray {
-        val inflater = java.util.zip.Inflater(nowrap)
+    private fun inflate(data: ByteArray, nowrap: Boolean, maxSize: Int): Inflated {
+        val inflater = Inflater(nowrap)
         try {
             inflater.setInput(data)
             val result = ByteArrayOutputStream()
@@ -112,46 +114,7 @@ internal object Decode {
                 }
                 writeWithinLimit(result, buffer, count, maxSize)
             }
-            if (result.size() == 0) {
-                throw DecodeError.UnableToInflateZlib("No data produced")
-            }
-            return result.toByteArray()
-        } finally {
-            inflater.end()
-        }
-    }
-
-    private fun inflateBytes(data: ByteArray, nowrap: Boolean, maxSize: Int): ByteArray {
-        val inflater = Inflater(15, nowrap)
-        try {
-            val output = ByteArray(data.size * 4)
-
-            inflater.setInput(data, 0, data.size, false)
-            inflater.setOutput(output, 0, output.size)
-
-            val result = ByteArrayOutputStream()
-            var status = inflater.inflate(JZlib.Z_NO_FLUSH)
-
-            while (status != JZlib.Z_STREAM_END) {
-                if (status != JZlib.Z_OK && status != JZlib.Z_BUF_ERROR) {
-                    throw DecodeError.UnableToInflateZlib("Inflate failed with status: $status")
-                }
-
-                if (inflater.next_out_index > 0) {
-                    writeWithinLimit(result, output, inflater.next_out_index, maxSize)
-                    inflater.setOutput(output, 0, output.size)
-                } else if (status == JZlib.Z_BUF_ERROR) {
-                    throw DecodeError.UnableToInflateZlib("Inflate stalled: no progress possible")
-                }
-
-                status = inflater.inflate(JZlib.Z_NO_FLUSH)
-            }
-
-            if (inflater.next_out_index > 0) {
-                writeWithinLimit(result, output, inflater.next_out_index, maxSize)
-            }
-
-            return result.toByteArray()
+            return Inflated(result.toByteArray(), ended = inflater.finished())
         } finally {
             inflater.end()
         }
