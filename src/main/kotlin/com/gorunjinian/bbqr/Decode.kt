@@ -59,27 +59,44 @@ internal object Decode {
 
     /**
      * Inflates [data], which BBQr sends as raw deflate, though some encoders wrap it in a zlib
-     * header. Both readings are tried, raw first, and a reading that reaches the end of its stream
-     * wins. Otherwise the bytes of a stream that stops short are taken, raw first. Data that
-     * inflates past [maxSize] is refused at once: the other reading would only inflate it again.
+     * header. Both readings are tried, raw first, and one that reaches the end of its stream just as
+     * the data ends wins. Failing that, a stream its encoder flushed but never finished is taken, raw
+     * first: all of its data is there. A stream that stops anywhere else was cut short, and is refused
+     * rather than passed off as the whole. Data that inflates past [maxSize] is refused at once: the
+     * other reading would only inflate it again.
      */
     private fun zlibDecompress(data: ByteArray, maxSize: Int): ByteArray {
         val raw = read(data, nowrap = true, maxSize)
-        raw.getOrNull()?.takeIf { it.ended }?.let { return it.bytes }
+        raw.getOrNull()?.takeIf { it.isWhole }?.let { return it.bytes }
 
         val wrapped = read(data, nowrap = false, maxSize)
-        wrapped.getOrNull()?.takeIf { it.ended }?.let { return it.bytes }
+        wrapped.getOrNull()?.takeIf { it.isWhole }?.let { return it.bytes }
 
-        listOf(raw, wrapped).firstNotNullOfOrNull { reading ->
-            reading.getOrNull()?.bytes?.takeIf { it.isNotEmpty() }
-        }?.let { return it }
-
-        val error = wrapped.exceptionOrNull() ?: throw DecodeError.UnableToInflateZlib("No data produced")
-        throw error as? DecodeError ?: DecodeError.UnableToInflateZlib(error.message ?: "Unknown decompression error")
+        val partial = raw.getOrNull() ?: wrapped.getOrNull()
+        if (partial == null) {
+            val error = wrapped.exceptionOrNull()
+            throw error as? DecodeError ?: DecodeError.UnableToInflateZlib(error?.message ?: "Unknown decompression error")
+        }
+        if (partial.ended) {
+            throw DecodeError.UnableToInflateZlib("${partial.bytesLeft} bytes after the end of the stream")
+        }
+        if (partial.bytes.isEmpty() || !endsWithFlush(data)) {
+            throw DecodeError.UnableToInflateZlib("Stream ends early")
+        }
+        return partial.bytes
     }
 
-    /** The bytes one reading of the data gave, and whether its deflate stream ended. */
-    private class Inflated(val bytes: ByteArray, val ended: Boolean)
+    /** Whether [data] ends with the empty stored block that a deflate encoder writes to flush its output. */
+    private fun endsWithFlush(data: ByteArray): Boolean =
+        data.size >= FLUSH_MARKER.size &&
+                data.copyOfRange(data.size - FLUSH_MARKER.size, data.size).contentEquals(FLUSH_MARKER)
+
+    private val FLUSH_MARKER = byteArrayOf(0, 0, -1, -1)
+
+    /** The bytes one reading of the data gave, whether its deflate stream ended, and how much data came after. */
+    private class Inflated(val bytes: ByteArray, val ended: Boolean, val bytesLeft: Int) {
+        val isWhole: Boolean get() = ended && bytesLeft == 0
+    }
 
     /** One reading of [data]; a failure is returned rather than thrown, except for data past [maxSize]. */
     private fun read(data: ByteArray, nowrap: Boolean, maxSize: Int): Result<Inflated> = try {
@@ -114,7 +131,7 @@ internal object Decode {
                 }
                 writeWithinLimit(result, buffer, count, maxSize)
             }
-            return Inflated(result.toByteArray(), ended = inflater.finished())
+            return Inflated(result.toByteArray(), ended = inflater.finished(), bytesLeft = inflater.remaining)
         } finally {
             inflater.end()
         }

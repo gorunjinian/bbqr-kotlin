@@ -84,10 +84,10 @@ private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
 
 internal fun ceilDiv(a: Int, b: Int): Int = (a + b - 1) / b
 
-private fun zlibCompress(data: ByteArray): ByteArray {
+internal fun zlibCompress(data: ByteArray): ByteArray {
     try {
         val deflater = Deflater(JZlib.Z_BEST_COMPRESSION, 10, true)
-        val output = ByteArray(data.size + 64)
+        var output = ByteArray(data.size + 64)
 
         deflater.setInput(data, 0, data.size, false)
         deflater.setOutput(output, 0, output.size)
@@ -99,9 +99,8 @@ private fun zlibCompress(data: ByteArray): ByteArray {
                 throw EncodeError.CompressionError("Deflate failed with status: $status")
             }
             // Need a bigger buffer
-            val newOutput = ByteArray(output.size * 2)
-            output.copyInto(newOutput)
-            deflater.setOutput(newOutput, deflater.next_out_index, newOutput.size - deflater.next_out_index)
+            output = output.copyOf(output.size * 2)
+            deflater.setOutput(output, deflater.next_out_index, output.size - deflater.next_out_index)
             status = deflater.deflate(JZlib.Z_FINISH)
         }
 

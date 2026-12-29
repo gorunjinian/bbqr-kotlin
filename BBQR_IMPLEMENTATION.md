@@ -185,13 +185,21 @@ Zlib data can inflate to about a thousand times its size, and parts come from wh
 |------------|----------------------------------------|-------------------------|-----------------------------|
 | `addPart()` | `(part: String): ContinuousJoinResult` | `ContinuousJoinResult`  | Add a scanned QR code part  |
 
-**Throws:** `HeaderParseError` or `JoinError` on invalid part data, and `DecodeError` when the last part completes data that can't be decoded (`DecodeError.DecompressedTooLarge` when Zlib data inflates past the limit)
+**Throws:**
+- `HeaderParseError` when the part has no valid header, or not that of the first part
+- `JoinError` when the part doesn't fit the ones before it
+- `DecodeError` when every part is in and the data can't be decoded (`DecodeError.DecompressedTooLarge` when Zlib data inflates past the limit)
+
+After a `HeaderParseError` or `JoinError` the joiner is as it was, and scanning can go on. A `DecodeError` is final: every later call throws it again, so start over with a new `ContinuousJoiner`.
 
 #### Behavior
 
 - Parts can be added in **any order**
 - **Duplicate parts** (same index, same content) are silently accepted
 - **Duplicate parts with different content** throw `JoinError.DuplicatePartWrongContent`
+- **Parts with no data** throw `JoinError.PartWithNoData`
+- **Parts of the wrong length** throw `JoinError.PartWithWrongLength`. Every part but the last must have the same length, a multiple of the encoding's `splitMod`, and the last must be no longer
+- BBQr has no payload id or checksum. Parts of two payloads with the same encoding, file type, part count and part length **can't be told apart**, so check what was joined before you act on it
 - Each call returns the current state: not started, in progress, or complete
 - Once complete, subsequent calls return `Complete` with the same result
 
@@ -268,7 +276,7 @@ enum class Encoding(val code: Char) {
 
 **Note:** When `Zlib` is selected but compression doesn't reduce size, the library automatically falls back to `Base32` encoding.
 
-**Decoding compatibility:** Zlib data is inflated with `java.util.zip` alone (JZlib only compresses, since `java.util.zip` can't keep to the 10-bit window). It reads raw deflate first, then zlib-wrapped, so streams from any standard BBQr encoder decode, including those that use a larger window or a zlib wrapper. A stream that stops before its final block is taken as far as it goes. Data that isn't valid deflate is refused with `DecodeError.UnableToInflateZlib`, including some that the JZlib inflater of releases up to 1.1.0 accepted (a back-reference to before the start of the data, for one).
+**Decoding compatibility:** Zlib data is inflated with `java.util.zip` alone (JZlib only compresses, since `java.util.zip` can't keep to the 10-bit window). It reads raw deflate first, then zlib-wrapped, so streams from any standard BBQr encoder decode, including those that use a larger window or a zlib wrapper. A stream that its encoder flushed but never finished is accepted, since all of its data is there. One that stops anywhere else, or has bytes after its end, is refused with `DecodeError.UnableToInflateZlib`. Data that isn't valid deflate is refused the same way, including some that the JZlib inflater of releases up to 1.1.0 accepted (a back-reference to before the start of the data, for one).
 
 #### Alignment Requirements
 
@@ -430,6 +438,7 @@ sealed class JoinError(message: String) : Exception(message) {
     class TooManyParts(val expected: Int, val got: Int) : JoinError(...)
     class DuplicatePartWrongContent(val index: Int) : JoinError(...)
     class PartWithNoData(val index: Int) : JoinError(...)
+    class PartWithWrongLength(val index: Int, val length: Int) : JoinError(...)
     class MissingPart(val index: Int) : JoinError(...)
     class HeaderParse(val error: HeaderParseError) : JoinError(...)
     class Decode(val error: DecodeError) : JoinError(...)
@@ -583,7 +592,7 @@ class QrAnimationViewModel : ViewModel() {
 import com.gorunjinian.bbqr.*
 
 class QrScannerViewModel : ViewModel() {
-    private val joiner = ContinuousJoiner()
+    private var joiner = ContinuousJoiner()
 
     val scanProgress = MutableLiveData<String>()
     val decodedPsbt = MutableLiveData<ByteArray>()
@@ -607,8 +616,15 @@ class QrScannerViewModel : ViewModel() {
                     }
                 }
             }
+        } catch (e: DecodeError) {
+            // Final: start over with a new joiner
+            joiner = ContinuousJoiner()
+            errorMessage.value = "Couldn't decode the data: ${e.message}"
         } catch (e: JoinError) {
+            // The part was refused; scanning can go on
             errorMessage.value = "Scan error: ${e.message}"
+        } catch (e: HeaderParseError) {
+            errorMessage.value = "Not a part of this BBQr: ${e.message}"
         }
     }
 }
@@ -748,12 +764,15 @@ fun safeAddPart(joiner: ContinuousJoiner, content: String): ScanState {
                 ScanState.Done(result.joined.data, result.joined.fileType)
             }
         }
-    } catch (e: JoinError.ConflictingHeaders) {
-        ScanState.Error("Mixed QR codes from different payloads detected")
+    } catch (e: HeaderParseError) {
+        ScanState.Error("Not a part of this BBQr: ${e.message}")
     } catch (e: JoinError.DuplicatePartWrongContent) {
-        ScanState.Error("Corrupted part at index ${e.index}")
+        ScanState.Error("Two different parts at index ${e.index}")
     } catch (e: JoinError) {
         ScanState.Error("Scan error: ${e.message}")
+    } catch (e: DecodeError) {
+        // Final: scan again with a new joiner
+        ScanState.Error("Couldn't decode the data: ${e.message}")
     }
 }
 

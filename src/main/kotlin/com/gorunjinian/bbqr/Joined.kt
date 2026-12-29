@@ -41,34 +41,19 @@ data class Joined(
 private fun joinQrs(inputParts: List<String>, maxDecompressedSize: Int): Pair<Header, ByteArray> {
     val header = getAndVerifyHeaders(inputParts)
 
-    val orderedParts = Array(header.numParts) { "" }
-
+    val collector = PartCollector(header)
     for (part in inputParts) {
-        if (part.isEmpty()) continue
-
-        val index = getIndexFromPart(part, header)
-        val currentContent = orderedParts[index]
-        val partData = part.substring(HEADER_LENGTH)
-
-        if (currentContent.isNotEmpty() && currentContent != partData) {
-            throw JoinError.DuplicatePartWrongContent(index)
-        }
-
-        if (partData.isEmpty()) {
-            throw JoinError.PartWithNoData(index)
-        }
-
-        orderedParts[index] = partData
-    }
-
-    for ((index, part) in orderedParts.withIndex()) {
-        if (part.isEmpty()) {
-            throw JoinError.MissingPart(index)
+        if (part.isBlank()) continue
+        try {
+            collector.add(part)
+        } catch (e: HeaderParseError) {
+            throw JoinError.HeaderParse(e)
         }
     }
+    val orderedParts = collector.orderedParts()
 
     val data = try {
-        Decode.decodeOrderedParts(orderedParts.toList(), header.encoding, maxDecompressedSize)
+        Decode.decodeOrderedParts(orderedParts, header.encoding, maxDecompressedSize)
     } catch (e: DecodeError) {
         throw JoinError.Decode(e)
     }
@@ -79,19 +64,19 @@ private fun joinQrs(inputParts: List<String>, maxDecompressedSize: Int): Pair<He
 private fun getAndVerifyHeaders(parts: List<String>): Header {
     if (parts.isEmpty()) throw JoinError.Empty()
 
-    val firstNonEmpty = parts.firstOrNull { it.isNotEmpty() }
+    val first = parts.firstOrNull { it.isNotBlank() }
         ?: throw JoinError.Empty()
 
     val header = try {
-        Header.parse(firstNonEmpty)
+        Header.parse(first)
     } catch (e: HeaderParseError) {
         throw JoinError.HeaderParse(e)
     }
 
-    for (part in parts.drop(1)) {
-        if (part.trim().isEmpty()) continue
+    for (part in parts) {
+        if (part.isBlank()) continue
         if (part.length < HEADER_LENGTH) throw JoinError.ConflictingHeaders()
-        if (part.substring(0, 6) != firstNonEmpty.substring(0, 6)) {
+        if (part.substring(0, 6) != first.substring(0, 6)) {
             throw JoinError.ConflictingHeaders()
         }
     }

@@ -22,9 +22,8 @@ data class Header(
                 ?: throw HeaderParseError.InvalidFileType(str[3])
 
             val numPartsStr = str.substring(4, 6)
-            val numParts = try {
-                numPartsStr.toInt(36)
-            } catch (_: NumberFormatException) {
+            val numParts = base36ToInt(numPartsStr)
+            if (numParts == null || numParts == 0) {
                 throw HeaderParseError.InvalidHeaderParts("Invalid number of parts: $numPartsStr")
             }
 
@@ -36,8 +35,14 @@ data class Header(
 internal fun intToBase36(num: Int): String =
     num.toString(36).uppercase().padStart(2, '0')
 
+/** Reads two digits of `0-9A-Z`. String.toInt(36) also takes a sign, lowercase and the digits of other scripts. */
+private fun base36ToInt(str: String): Int? =
+    if (str.all { it in '0'..'9' || it in 'A'..'Z' }) str.toInt(36) else null
+
 internal fun getIndexFromPart(part: String, header: Header): Int {
-    val index = part.substring(6, 8).toInt(36)
+    val indexStr = part.substring(6, 8)
+    val index = base36ToInt(indexStr)
+        ?: throw HeaderParseError.InvalidHeaderParts("Invalid part index: $indexStr")
     if (index >= header.numParts) {
         throw JoinError.TooManyParts(header.numParts, index + 1)
     }

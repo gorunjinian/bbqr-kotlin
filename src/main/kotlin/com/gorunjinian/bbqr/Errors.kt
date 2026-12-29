@@ -16,6 +16,7 @@ sealed class JoinError(message: String) : Exception(message) {
     class TooManyParts(val expected: Int, val got: Int) : JoinError("Too many parts, expected $expected, got $got")
     class DuplicatePartWrongContent(val index: Int) : JoinError("Duplicated part index $index has wrong content")
     class PartWithNoData(val index: Int) : JoinError("Part with index $index has no data")
+    class PartWithWrongLength(val index: Int, val length: Int) : JoinError("Part with index $index does not fit the other parts, its length is $length")
     class MissingPart(val index: Int) : JoinError("Missing part, with index $index")
     class HeaderParse(val error: HeaderParseError) : JoinError(error.message ?: "Header parse error")
     class Decode(val error: DecodeError) : JoinError(error.message ?: "Decode error")

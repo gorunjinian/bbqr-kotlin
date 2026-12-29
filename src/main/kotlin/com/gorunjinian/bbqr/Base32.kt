@@ -45,6 +45,8 @@ internal object Base32 {
                 output[index++] = ((buffer shr bitsLeft) and 0xFF).toByte()
             }
         }
+        // A whole character left over carries no byte: the text was cut, or never was Base32
+        require(bitsLeft < 5) { "Invalid Base32 length: ${str.length}" }
         return output.copyOf(index)
     }
 }
